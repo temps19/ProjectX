@@ -1,0 +1,118 @@
+// This source code is subject to the terms of the MIT License — see LICENSE.
+// © temps19 — ProjectX
+//@version=6
+indicator("ProjectX - MTF Trend Dashboard", shorttitle = "PX MTF", overlay = true)
+
+// ───────────── Inputs ─────────────
+grpTF = "Timeframes"
+tf1 = input.timeframe("15",  "Timeframe 1", group = grpTF)
+tf2 = input.timeframe("60",  "Timeframe 2", group = grpTF)
+tf3 = input.timeframe("240", "Timeframe 3", group = grpTF)
+tf4 = input.timeframe("D",   "Timeframe 4", group = grpTF)
+tf5 = input.timeframe("W",   "Timeframe 5", group = grpTF)
+
+grpInd = "Signals"
+emaFastLen = input.int(20, "Fast EMA",    minval = 1, group = grpInd)
+emaSlowLen = input.int(50, "Slow EMA",    minval = 1, group = grpInd)
+rsiLen     = input.int(14, "RSI length",  minval = 1, group = grpInd)
+macdFast   = input.int(12, "MACD fast",   minval = 1, group = grpInd)
+macdSlow   = input.int(26, "MACD slow",   minval = 1, group = grpInd)
+macdSig    = input.int(9,  "MACD signal", minval = 1, group = grpInd)
+showEmas   = input.bool(true, "Show EMAs on chart", group = grpInd)
+
+grpTbl = "Table"
+lang    = input.string("English", "Language", options = ["English", "Français"], group = grpTbl)
+posIn   = input.string("Top Right", "Position", options = ["Top Right", "Middle Right", "Bottom Right", "Top Left", "Middle Left", "Bottom Left"], group = grpTbl)
+sizeIn  = input.string("Small", "Text size", options = ["Tiny", "Small", "Normal", "Large"], group = grpTbl)
+bullCol = input.color(#26a69a, "Bullish", group = grpTbl)
+bearCol = input.color(#ef5350, "Bearish", group = grpTbl)
+neutCol = input.color(#787b86, "Neutral", group = grpTbl)
+
+fr = lang == "Français"
+
+// ───────────── Score per timeframe ─────────────
+// Four votes (+1 / -1 each), giving a score from -4 to +4:
+//   fast EMA vs slow EMA · close vs slow EMA · RSI vs 50 · MACD vs signal
+calc() =>
+    emaF = ta.ema(close, emaFastLen)
+    emaS = ta.ema(close, emaSlowLen)
+    rsi  = ta.rsi(close, rsiLen)
+    [macdLine, sigLine, _] = ta.macd(close, macdFast, macdSlow, macdSig)
+    score = (emaF > emaS ? 1 : -1) + (close > emaS ? 1 : -1) + (rsi > 50 ? 1 : -1) + (macdLine > sigLine ? 1 : -1)
+    [score, rsi]
+
+[s1, r1] = request.security(syminfo.tickerid, tf1, calc())
+[s2, r2] = request.security(syminfo.tickerid, tf2, calc())
+[s3, r3] = request.security(syminfo.tickerid, tf3, calc())
+[s4, r4] = request.security(syminfo.tickerid, tf4, calc())
+[s5, r5] = request.security(syminfo.tickerid, tf5, calc())
+
+// ───────────── Helpers ─────────────
+isBull(int s) => s >= 2
+isBear(int s) => s <= -2
+
+trendLabel(int s) =>
+    isBull(s) ? (fr ? "▲ Haussier" : "▲ Bullish") : isBear(s) ? (fr ? "▼ Baissier" : "▼ Bearish") : (fr ? "◆ Neutre" : "◆ Neutral")
+
+trendColor(int s) =>
+    isBull(s) ? bullCol : isBear(s) ? bearCol : neutCol
+
+tfLabel(string tf) =>
+    sec = timeframe.in_seconds(tf)
+    sec < 3600 ? str.tostring(math.round(sec / 60)) + "m" : sec < 86400 ? str.tostring(math.round(sec / 3600)) + "H" : tf == "D" ? "1D" : tf == "W" ? "1W" : tf == "M" ? "1M" : tf
+
+pos = switch posIn
+    "Top Right"    => position.top_right
+    "Middle Right" => position.middle_right
+    "Bottom Right" => position.bottom_right
+    "Top Left"     => position.top_left
+    "Middle Left"  => position.middle_left
+    => position.bottom_left
+
+txt = switch sizeIn
+    "Tiny"   => size.tiny
+    "Small"  => size.small
+    "Normal" => size.normal
+    => size.large
+
+headBg = color.new(#131722, 0)
+cellBg = color.new(#1e222d, 0)
+
+// ───────────── Table ─────────────
+var table dash = table.new(pos, 3, 7, bgcolor = cellBg, frame_color = color.new(#434651, 0), frame_width = 1, border_color = color.new(#434651, 0), border_width = 1)
+
+drawRow(int row, string tf, int s, float r) =>
+    table.cell(dash, 0, row, tfLabel(tf), text_color = color.white, text_size = txt)
+    table.cell(dash, 1, row, trendLabel(s), text_color = color.white, bgcolor = color.new(trendColor(s), 25), text_size = txt)
+    rsiCol = na(r) ? neutCol : r >= 70 ? bearCol : r <= 30 ? bullCol : color.white
+    table.cell(dash, 2, row, na(r) ? "—" : str.tostring(r, "#.0"), text_color = rsiCol, text_size = txt)
+
+bullCount = (isBull(s1) ? 1 : 0) + (isBull(s2) ? 1 : 0) + (isBull(s3) ? 1 : 0) + (isBull(s4) ? 1 : 0) + (isBull(s5) ? 1 : 0)
+bearCount = (isBear(s1) ? 1 : 0) + (isBear(s2) ? 1 : 0) + (isBear(s3) ? 1 : 0) + (isBear(s4) ? 1 : 0) + (isBear(s5) ? 1 : 0)
+
+if barstate.islast
+    table.cell(dash, 0, 0, fr ? "UT" : "TF", text_color = color.white, bgcolor = headBg, text_size = txt)
+    table.cell(dash, 1, 0, fr ? "Tendance" : "Trend", text_color = color.white, bgcolor = headBg, text_size = txt)
+    table.cell(dash, 2, 0, "RSI", text_color = color.white, bgcolor = headBg, text_size = txt)
+    drawRow(1, tf1, s1, r1)
+    drawRow(2, tf2, s2, r2)
+    drawRow(3, tf3, s3, r3)
+    drawRow(4, tf4, s4, r4)
+    drawRow(5, tf5, s5, r5)
+    overallCol = bullCount >= 4 ? bullCol : bearCount >= 4 ? bearCol : neutCol
+    overallTxt = str.tostring(bullCount) + "▲ / " + str.tostring(bearCount) + "▼"
+    table.cell(dash, 0, 6, fr ? "Global" : "Overall", text_color = color.white, bgcolor = headBg, text_size = txt)
+    table.cell(dash, 1, 6, overallTxt, text_color = color.white, bgcolor = color.new(overallCol, 25), text_size = txt)
+    table.cell(dash, 2, 6, "", bgcolor = headBg, text_size = txt)
+
+// ───────────── Chart plots ─────────────
+plot(showEmas ? ta.ema(close, emaFastLen) : na, "Fast EMA", color = color.new(#2962ff, 0), linewidth = 1)
+plot(showEmas ? ta.ema(close, emaSlowLen) : na, "Slow EMA", color = color.new(#ff9800, 0), linewidth = 2)
+plot(bullCount, "Bullish timeframes", display = display.data_window)
+plot(bearCount, "Bearish timeframes", display = display.data_window)
+
+// ───────────── Alerts ─────────────
+allBull = bullCount == 5
+allBear = bearCount == 5
+alertcondition(allBull and not allBull[1], "All timeframes bullish", "PX MTF: all 5 timeframes aligned bullish on {{ticker}}")
+alertcondition(allBear and not allBear[1], "All timeframes bearish", "PX MTF: all 5 timeframes aligned bearish on {{ticker}}")
